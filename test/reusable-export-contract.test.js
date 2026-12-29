@@ -182,3 +182,42 @@ test('explicit domain and capability metadata rejects malformed values without i
     }
   }
 });
+
+test('Python definition/import discovery reaches the existing v1 export but does not elevate contract evidence', async () => {
+  const catalog = await fs.mkdtemp(path.join(os.tmpdir(), 'modulecatalog-python-catalog-'));
+  const outputRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'modulecatalog-python-export-'));
+  const output = path.join(outputRoot, 'out');
+  try {
+    await prepareCatalogSchema(catalog);
+    const assetDir = path.join(catalog, 'assets', 'python-parser-fixture');
+    await write(path.join(assetDir, 'meta.json'), JSON.stringify({
+      schemaVersion: 1, id:'python-parser-fixture', name:'Python Parser Fixture', version:'1.0.0',
+      summary:'Synthetic local fixture for coverage preservation.', purpose:'Test Python structural projection.',
+      responsibility:'Prove no false known contract.', layers:['Part'], languages:['Python'],runtimes:['Python 3.10+'],
+      tags:['fixture'],domains:['python-structured-output'],capabilities:['synthetic-validation'],
+      dependencies:[],constraints:['no direct mutation authority'],source:{repository:'example/python-fixture',commit:'a'.repeat(40)},verifiedAt:'2026-10-03T00:00:00.000Z'
+    },null,2)+'\n');
+    for (const name of ['design','logic','architecture']) await write(path.join(assetDir,name+'.md'),'# Synthetic '+name+'\n');
+    await write(path.join(assetDir,'source','example.py'),'import json\ndef example_parser(input_value):\n    return json.loads(input_value)\n');
+    for (const role of ['normal','user']) {
+      const check=path.join(assetDir,'tests',role,'run.py');
+      await write(check,"import runpy, pathlib\nfn=runpy.run_path(str(pathlib.Path(__file__).resolve().parents[2]/'source'/'example.py'))['example_parser']\nassert fn('42')==42\n");
+      execFileSync(process.platform==='win32'?'python':'python3',['-I','-B',check],{cwd:assetDir});
+    }
+    await write(path.join(assetDir,'evidence.json'),JSON.stringify({normal:{passed:true,commands:['python tests/normal/run.py'],expectedResults:['42']},user:{passed:true,commands:['python tests/user/run.py'],expectedResults:['42']}},null,2)+'\n');
+    await write(path.join(assetDir,'manifest.json'),JSON.stringify(await createManifest(assetDir),null,2)+'\n');
+    const commit=initializeGit(catalog,'synthetic Python parser fixture');
+    await exportReusableAssets(catalog,output,{assetId:'python-parser-fixture',catalogCommit:commit});
+    const asset=JSON.parse(await fs.readFile(path.join(output,'assets','python-parser-fixture','asset.json'),'utf8'));
+    assert.equal(asset.contract.status,'unknown');
+    assert.deepEqual(asset.contract.inputs,[]);
+    assert.deepEqual(asset.contract.outputs,[]);
+    assert.equal(asset.identity.symbol,null);
+    assert.ok(asset.discovery.semantic_terms.includes('example'));
+    assert.ok(asset.composition.requires.includes('json'));
+    assert.ok(asset.verification.known_unverified.includes('STRUCTURAL_PYTHON_COVERAGE_LIMITED:source/example.py:exports,parameters,returns,calls'));
+  } finally {
+    await fs.rm(catalog,{recursive:true,force:true});
+    await fs.rm(outputRoot,{recursive:true,force:true});
+  }
+});

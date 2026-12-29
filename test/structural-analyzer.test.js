@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { analyzeSourceFile, analyzeSourceFiles, supportedStructuralLanguage } from '../src/structural-analyzer.js';
 
 test('ast-grep analyzer deterministically extracts JS/TS structural facts without mutation', async () => {
@@ -52,10 +56,10 @@ module.exports={run};
 });
 
 test('structural analyzer keeps unsupported languages explicit instead of guessing', async () => {
-  assert.equal(supportedStructuralLanguage('src/example.py'), null);
-  const unsupported = await analyzeSourceFile({ sourcePath: 'src/example.py', content: 'print("hello")' });
+  assert.equal(supportedStructuralLanguage('src/example.rb'), null);
+  const unsupported = await analyzeSourceFile({ sourcePath: 'src/example.rb', content: 'puts "hello"' });
   assert.deepEqual(unsupported, {
-    source_path: 'src/example.py',
+    source_path: 'src/example.rb',
     status: 'UNSUPPORTED_LANGUAGE',
     language: null,
     facts: []
@@ -69,4 +73,54 @@ test('multi-file structural analysis is path-stable', async () => {
   ]);
   assert.deepEqual(results.map((item) => item.source_path), ['src/a.ts', 'src/z.js']);
   assert.equal(results.every((item) => item.status === 'ANALYZED'), true);
+});
+
+test('Python lane parses definitions and imports without executing source or claiming full interface coverage', async () => {
+  const content = 'import os, pathlib\nfrom . import helper\nclass Example:\n    async def run(self, value):\n        return value\nraise RuntimeError("source must not execute")\n';
+  assert.equal(supportedStructuralLanguage('src/example.py'), 'Python');
+  const x = await analyzeSourceFile({ sourcePath: 'src/example.py', content });
+  assert.equal(x.status, 'ANALYZED');
+  assert.equal(x.language, 'Python');
+  assert.deepEqual(x.coverage, { definitions: 'complete', imports: 'complete', exports: 'not_analyzed', parameters: 'not_analyzed', returns: 'not_analyzed', calls: 'not_analyzed' });
+  assert.ok(x.facts.some(f => f.kind === 'import' && f.source === 'os' && f.start_line === 1));
+  assert.ok(x.facts.some(f => f.kind === 'import' && f.source === 'pathlib' && f.start_line === 1));
+  assert.ok(x.facts.some(f => f.kind === 'import' && f.source === '.' && f.start_line === 2 && f.imported_names.includes('helper')));
+  assert.ok(x.facts.some(f => f.kind === 'class' && f.name === 'Example' && f.start_line === 3));
+  assert.ok(x.facts.some(f => f.kind === 'function' && f.name === 'run' && f.start_line === 4));
+  assert.ok(x.facts.every(f => !['export','call'].includes(f.kind) && !Object.hasOwn(f,'parameters') && !Object.hasOwn(f,'returns')));
+  assert.deepEqual(await analyzeSourceFile({sourcePath:'src/example.py',content}), x);
+});
+test('Python malformed syntax yields explicit parse error with no facts and no coverage', async () => {
+  const x=await analyzeSourceFile({sourcePath:'src/broken.py',content:'def broken(:\n  pass\n'});
+  assert.equal(x.status,'PARSE_ERROR');
+  assert.equal(x.language,'Python');
+  assert.deepEqual(x.facts,[]);
+  assert.ok(x.parse_errors[0].start_line>0);
+  assert.equal(x.coverage.definitions,'not_analyzed');
+  assert.equal(x.coverage.imports,'not_analyzed');
+});
+
+test('Python coverage limit and unavailable interpreter are explicit, not empty analyzed success', async () => {
+  const over=await analyzeSourceFile({sourcePath:'src/oversize.py',content:'#'.repeat(2*1024*1024+1)});
+  assert.equal(over.status,'COVERAGE_LIMIT_EXCEEDED');
+  assert.equal(over.coverage.definitions,'not_analyzed');
+  if (process.platform !== 'win32') {
+    const missing=await fs.mkdtemp(path.join(os.tmpdir(),'modulecatalog-no-python-'));
+    try {
+      const child=spawnSync(process.execPath,['--input-type=module','-e',
+        "import {analyzeSourceFile} from './src/structural-analyzer.js'; console.log(JSON.stringify(await analyzeSourceFile({sourcePath:'x.py',content:'def f(): pass'})));"],
+        {cwd:process.cwd(),env:{...process.env,PATH:missing},encoding:'utf8'});
+      assert.equal(child.status,0,child.stderr);
+      const result=JSON.parse(child.stdout);
+      assert.equal(result.status,'PARSER_UNAVAILABLE');
+      assert.equal(result.coverage.imports,'not_analyzed');
+    } finally {await fs.rm(missing,{recursive:true,force:true});}
+  }
+});
+test('Python source coordinates keep real newline boundaries with Unicode separators', async () => {
+  const content='text = "x\u2028y"\nimport pathlib\ndef f():\n    return 1\n';
+  const result=await analyzeSourceFile({sourcePath:'src/unicode.py',content});
+  assert.equal(result.status,'ANALYZED');
+  assert.ok(result.facts.some(f=>f.kind==='import'&&f.start_line===2&&f.end_column===15));
+  assert.ok(result.facts.some(f=>f.kind==='function'&&f.name==='f'&&f.start_line===3));
 });

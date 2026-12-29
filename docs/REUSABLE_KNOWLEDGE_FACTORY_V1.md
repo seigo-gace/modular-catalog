@@ -936,3 +936,7 @@ Minimum completion evidence:
 - changed and unchanged states are both verified;
 - existing Catalog behavior required by the new design has no unintended regression;
 - GitHub revision, Server runtime, KB `ACCEPTED`, and KB `ACTIVE` are reported separately.
+
+### Python structural discovery (optional existing runtime)
+
+The existing structural analyzer may use the local Python 3.10+ standard AST for .py definitions/imports and source line ranges via a fixed, bounded no-execution helper. The existing JS/TS ast-grep path is unchanged. Missing Python, parse failure or coverage limit is explicit. Python exports, parameter signatures, returns and calls are not analyzed; the exporter retains this coverage limitation in known_unverified and never infers a known contract from the definition names. No new dependency package or execution authority is introduced.

@@ -136,15 +136,20 @@ function structuralProjection(analyses) {
       knownUnverified.push(`STRUCTURAL_UNSUPPORTED_LANGUAGE:${result.source_path}`);
       continue;
     }
+    if (result.status === 'PARSER_UNAVAILABLE' || result.status === 'COVERAGE_LIMIT_EXCEEDED') {
+      knownUnverified.push(`STRUCTURAL_${result.status}:${result.source_path}`);
+      continue;
+    }
     if (result.status !== 'ANALYZED') continue;
-    for (const fact of result.facts) facts.push({ ...fact, source_path: result.source_path });
+    if (result.language === 'Python') knownUnverified.push(`STRUCTURAL_PYTHON_COVERAGE_LIMITED:${result.source_path}:exports,parameters,returns,calls`);
+    for (const fact of result.facts) facts.push({ ...fact, source_path: result.source_path, source_language: result.language });
   }
 
   const exportedNames = uniqueSorted(facts.filter((fact) => fact.kind === 'export').map((fact) => fact.name));
   const functionFacts = facts.filter((fact) => fact.kind === 'function' && fact.name);
   const functionByName = new Map();
   for (const fact of functionFacts) {
-    if (!functionByName.has(fact.name)) functionByName.set(fact.name, fact);
+    if (fact.source_language !== 'Python' && !functionByName.has(fact.name)) functionByName.set(fact.name, fact);
   }
 
   const contractInputs = [];
@@ -159,6 +164,7 @@ function structuralProjection(analyses) {
   const requires = uniqueSorted(facts.filter((fact) => fact.kind === 'import' || fact.kind === 'require').map((fact) => fact.source));
   const semanticTerms = uniqueSorted(tokenize([
     ...exportedNames,
+    ...facts.filter((fact) => fact.source_language === 'Python' && ['function', 'class'].includes(fact.kind)).map((fact) => fact.name).filter(Boolean),
     ...functionFacts.map((fact) => fact.parameters ?? ''),
     ...requires
   ].join(' ')).filter((term) => !GENERIC_EXPORT_NAMES.has(String(term).toLowerCase())));
@@ -265,10 +271,10 @@ async function buildReusableAsset(rootDir, assetId, catalogCommit, allAssetIds) 
   if (meta.domains) derivedFields.push({ field: 'classification.domains', type: 'canonical', source: 'meta.domains', verified: true });
   if (meta.capabilities) derivedFields.push({ field: 'discovery.capabilities', type: 'canonical', source: 'meta.capabilities', verified: true });
   if (structure.primarySymbol) derivedFields.push({ field: 'identity.symbol', type: 'deterministic-derived', source: 'ast-grep exact export set from registered source/code files', verified: false });
-  if (structure.semanticTerms.length) derivedFields.push({ field: 'discovery.semantic_terms', type: 'deterministic-derived', source: 'ast-grep exported symbols + function parameters + imports/requires', verified: false });
+  if (structure.semanticTerms.length) derivedFields.push({ field: 'discovery.semantic_terms', type: 'deterministic-derived', source: analyses.some(a => a.language === 'Python') ? 'observed structural names + recorded signatures + imports/requires; Python definitions/imports only' : 'ast-grep exported symbols + function parameters + imports/requires', verified: false });
   if (structure.contractInputs.length) derivedFields.push({ field: 'contract.inputs', type: 'deterministic-derived', source: 'ast-grep exported function signatures', verified: false });
   if (structure.contractOutputs.length) derivedFields.push({ field: 'contract.outputs', type: 'deterministic-derived', source: 'ast-grep exact return expressions of exported functions', verified: false });
-  if (structure.requires.length) derivedFields.push({ field: 'composition.requires', type: 'deterministic-derived', source: 'ast-grep exact import/require sources', verified: false });
+  if (structure.requires.length) derivedFields.push({ field: 'composition.requires', type: 'deterministic-derived', source: analyses.some(a => a.language === 'Python') ? 'observed exact import/require sources from language-specific parsers' : 'ast-grep exact import/require sources', verified: false });
 
   const canonicalSources = [
     'meta.json',

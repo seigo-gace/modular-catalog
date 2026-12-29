@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { Lang, parseAsync } from '@ast-grep/napi';
 import { CatalogError } from './catalog.js';
 
@@ -8,7 +10,8 @@ const LANGUAGE_BY_EXTENSION = Object.freeze({
   '.cjs': Lang.JavaScript,
   '.ts': Lang.TypeScript,
   '.tsx': Lang.Tsx,
-  '.jsx': Lang.Tsx
+  '.jsx': Lang.Tsx,
+  '.py': 'Python'
 });
 
 function bounded(value, maxLength = 1000) {
@@ -170,6 +173,48 @@ export function supportedStructuralLanguage(sourcePath) {
   return LANGUAGE_BY_EXTENSION[path.extname(String(sourcePath ?? '')).toLowerCase()] ?? null;
 }
 
+const PYTHON_SOURCE_LIMIT = 2 * 1024 * 1024;
+const PYTHON_AST_SCRIPT = fileURLToPath(new URL('./python-structural-analyzer.py', import.meta.url));
+
+function pythonCoverage(observed) {
+  return Object.freeze({
+    definitions: observed ? 'complete' : 'not_analyzed',
+    imports: observed ? 'complete' : 'not_analyzed',
+    exports: 'not_analyzed', parameters: 'not_analyzed',
+    returns: 'not_analyzed', calls: 'not_analyzed'
+  });
+}
+
+function analyzePython(sourcePath, content) {
+  const result = (status, facts = [], extras = {}) => Object.freeze({
+    source_path: sourcePath, status, language: 'Python', facts,
+    coverage: pythonCoverage(status === 'ANALYZED'), ...extras
+  });
+  if (Buffer.byteLength(content, 'utf8') > PYTHON_SOURCE_LIMIT) {
+    return result('COVERAGE_LIMIT_EXCEEDED');
+  }
+  // Fixed executable name and fixed repository-owned helper. Inspected code
+  // arrives as stdin bytes, never as a path, shell argument, or executable.
+  const child = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+    ['-I', '-S', '-B', PYTHON_AST_SCRIPT], {
+      input: Buffer.from(content, 'utf8'), encoding: 'utf8', shell: false,
+      timeout: 5000, maxBuffer: 8 * 1024 * 1024, windowsHide: true
+    });
+  if (child.error?.code === 'ENOENT') return result('PARSER_UNAVAILABLE');
+  if (child.error || child.status !== 0) {
+    throw new CatalogError('Python structural extraction failed.', 'STRUCTURAL_EXTRACTION_FAILED');
+  }
+  const parsed = JSON.parse(child.stdout);
+  if (!Array.isArray(parsed.facts) || !['ANALYZED','PARSE_ERROR','PARSER_UNAVAILABLE','COVERAGE_LIMIT_EXCEEDED'].includes(parsed.status)) {
+    throw new CatalogError('Python structural result invalid.', 'STRUCTURAL_EXTRACTION_FAILED');
+  }
+  if (parsed.status === 'PARSE_ERROR') {
+    return result('PARSE_ERROR', [], { parse_errors: parsed.parse_errors });
+  }
+  if (parsed.status !== 'ANALYZED') return result(parsed.status);
+  return result('ANALYZED', stableFacts(parsed.facts));
+}
+
 export async function analyzeSourceFile({ sourcePath, content } = {}) {
   const normalizedPath = String(sourcePath ?? '').trim();
   if (!normalizedPath) throw new CatalogError('Structural analyzer sourcePath is required.', 'STRUCTURAL_INPUT_INVALID');
@@ -178,6 +223,7 @@ export async function analyzeSourceFile({ sourcePath, content } = {}) {
   if (!language) return Object.freeze({ source_path: normalizedPath, status: 'UNSUPPORTED_LANGUAGE', language: null, facts: [] });
 
   try {
+    if (language === 'Python') return analyzePython(normalizedPath, content);
     const syntax = await parseAsync(language, content);
     const root = syntax.root();
     const errors = root.findAll({ rule: { kind: 'ERROR' } });
