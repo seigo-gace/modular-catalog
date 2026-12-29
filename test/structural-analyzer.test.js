@@ -124,3 +124,19 @@ test('Python source coordinates keep real newline boundaries with Unicode separa
   assert.ok(result.facts.some(f=>f.kind==='import'&&f.start_line===2&&f.end_column===15));
   assert.ok(result.facts.some(f=>f.kind==='function'&&f.name==='f'&&f.start_line===3));
 });
+
+test('Python UTF-8 BOM is encoding metadata but original source columns stay bound', async () => {
+  const content='\ufeffimport os\r\ndef f():\n    return "業務😀"\n';
+  const result=await analyzeSourceFile({sourcePath:'src/bom.py',content});
+  assert.equal(result.status,'ANALYZED');
+  const imp=result.facts.find(f=>f.kind==='import'&&f.source==='os');
+  assert.equal(imp.start_column,2);
+  assert.equal(imp.end_column,11);
+  const fn=result.facts.find(f=>f.kind==='function'&&f.name==='f');
+  assert.equal(fn.start_line,2);
+  assert.equal(fn.start_column,1);
+  assert.equal(result.coverage.parameters,'not_analyzed');
+  const broken=await analyzeSourceFile({sourcePath:'src/broken-bom.py',content:'\ufeffdef broken(:\n pass\n'});
+  assert.equal(broken.status,'PARSE_ERROR');
+  assert.deepEqual(broken.facts,[]);
+});
