@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CatalogError, validateAssetDirectory, validateMeta } from './catalog.js';
+import { CatalogError, requiredDocsForMeta, validateAssetDirectory, validateMeta } from './catalog.js';
 import { inspectRepositoryChanges } from './repository-intake.js';
 
 const SPEC_SCHEMA = 'modulecatalog.repository-asset-candidate-spec.v1';
@@ -58,16 +58,25 @@ function validateSpec(spec, revision) {
   }
   const explicitTypes = Array.isArray(declaration.reusableAssetTypes) ? declaration.reusableAssetTypes : null;
   const explicitNonCode = explicitTypes != null && !explicitTypes.includes('code');
+  // Explicit non-code assets use the same required-document contract that
+  // governs registration. A legacy/code candidate retains its strict map.
+  // Any optional document explicitly supplied is still validated and read
+  // from the inspected exact Git revision; never silently omit an invalid map.
+  const required = new Set(explicitNonCode ? requiredDocsForMeta(declaration) : ['design.md', 'logic.md', 'architecture.md', 'evidence.json']);
+  const document = (role, target) => required.has(target) || Object.hasOwn(files, role)
+    ? safeRelative(files[role], 'files.' + role)
+    : null;
   const normalized = {
-    design: safeRelative(files.design, 'files.design'),
-    logic: safeRelative(files.logic, 'files.logic'),
-    architecture: safeRelative(files.architecture, 'files.architecture'),
+    design: document('design', 'design.md'),
+    logic: document('logic', 'logic.md'),
+    architecture: document('architecture', 'architecture.md'),
+    readme: document('readme', 'README.md'),
     evidence: safeRelative(files.evidence, 'files.evidence'),
     source: stringArray(files.source ?? [], 'files.source', { allowEmpty: explicitNonCode }),
     normal_tests: stringArray(files.normal_tests, 'files.normal_tests'),
     user_tests: stringArray(files.user_tests, 'files.user_tests')
   };
-  const all = [normalized.design, normalized.logic, normalized.architecture, normalized.evidence, ...normalized.source, ...normalized.normal_tests, ...normalized.user_tests];
+  const all = [normalized.design, normalized.logic, normalized.architecture, normalized.readme, normalized.evidence, ...normalized.source, ...normalized.normal_tests, ...normalized.user_tests].filter(value => value !== null);
   if (new Set(all).size !== all.length) {
     throw new CatalogError('Candidate spec maps the same repository path more than once.', 'ASSET_CANDIDATE_SPEC_INVALID');
   }
@@ -128,9 +137,9 @@ function readRevisionFile(repo, revision, assetRoot, relative) {
 
 function mappedFiles(spec) {
   return Object.freeze([
-    Object.freeze({ role: 'design', source: spec.files.design, target: 'design.md' }),
-    Object.freeze({ role: 'logic', source: spec.files.logic, target: 'logic.md' }),
-    Object.freeze({ role: 'architecture', source: spec.files.architecture, target: 'architecture.md' }),
+    ...[
+      ['design', 'design.md'], ['logic', 'logic.md'], ['architecture', 'architecture.md'], ['readme', 'README.md']
+    ].filter(([role]) => spec.files[role] !== null).map(([role, target]) => Object.freeze({ role, source: spec.files[role], target })),
     Object.freeze({ role: 'evidence', source: spec.files.evidence, target: 'evidence.json' }),
     ...spec.files.source.map((source) => Object.freeze({ role: 'source', source, target: path.posix.join('source', source) })),
     ...spec.files.normal_tests.map((source) => Object.freeze({ role: 'normal_test', source, target: path.posix.join('tests/normal', source) })),

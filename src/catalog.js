@@ -95,7 +95,7 @@ function explicitReusableAssetTypes(meta) {
   return [...new Set(meta.reusableAssetTypes.map((item) => item.trim()))];
 }
 
-function requiredDocsForMeta(meta) {
+export function requiredDocsForMeta(meta) {
   const explicit = explicitReusableAssetTypes(meta);
   if (!explicit) return LEGACY_REQUIRED_DOCS;
   const docs = ['evidence.json'];

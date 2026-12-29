@@ -110,6 +110,10 @@ Required roles:
 
 Mapped repository paths must be unique and cannot escape the selected repository root.
 
+Explicit non-code candidates follow the existing registration document rules: a `design` reusable type requires its mapped Design document, `logic` requires Logic, and `architecture` requires Architecture. Unrelated documents and Source may be omitted when no `code` type is declared. Evidence plus actual Normal and User Test mappings remain required. Legacy/code candidates retain the strict Design/Logic/Architecture/Source map. Any explicitly supplied optional document is validated rather than ignored.
+
+The optional `files.readme` repository-relative mapping materializes that exact committed blob as `README.md`. Omission does not manufacture a Knowledge Unit; an explicitly mapped missing or unsafe README is rejected by the same candidate checks as all other files.
+
 Materialization maps them into the existing registration layout:
 
 ```text
