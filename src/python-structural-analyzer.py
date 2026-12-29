@@ -22,10 +22,16 @@ def main():
     if len(raw) > MAX_SOURCE:
         emit({"status": "COVERAGE_LIMIT_EXCEEDED", "facts": []})
         return
-    text = raw.decode("utf-8")
+    # Python source files may carry a UTF-8 BOM. CPython parses it as encoding
+    # metadata; retain its column in the original source coordinate without
+    # altering the hashed/exported original bytes.
+    has_bom = raw.startswith(b"\xef\xbb\xbf")
+    text = raw.decode("utf-8-sig" if has_bom else "utf-8")
     lines = re.split(r"\r\n|\r|\n", text)
     def col(line, offset):
-        return len(lines[line - 1].encode("utf-8")[:offset].decode("utf-8")) + 1
+        return len(lines[line - 1].encode("utf-8")[:offset].decode("utf-8")) + 1 + int(has_bom and line == 1)
+    def error_col(line, offset):
+        return max(offset or 1, 1) + int(has_bom and line == 1)
     def node_record(node, kind, **extras):
         return {"kind":kind, "start_line":node.lineno, "start_column":col(node.lineno,node.col_offset),
                 "end_line":node.end_lineno, "end_column":col(node.end_lineno,node.end_col_offset), **extras}
@@ -33,9 +39,9 @@ def main():
         tree = ast.parse(text, mode="exec")
     except SyntaxError as error:
         emit({"status":"PARSE_ERROR","facts":[],"parse_errors":[
-            {"start_line":max(error.lineno or 1,1),"start_column":max(error.offset or 1,1),
+            {"start_line":max(error.lineno or 1,1),"start_column":error_col(error.lineno or 1,error.offset),
              "end_line":max(error.end_lineno or error.lineno or 1,1),
-             "end_column":max(error.end_offset or error.offset or 1,1)}]})
+             "end_column":error_col(error.end_lineno or error.lineno or 1,error.end_offset or error.offset)}]})
         return
     facts = []
     for node in ast.walk(tree):
