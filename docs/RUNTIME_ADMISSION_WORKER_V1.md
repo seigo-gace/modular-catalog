@@ -25,6 +25,7 @@ GPT Chat review
 
 - Only `GPT_APPROVED` + `READY_FOR_RUNTIME_ADMISSION` is accepted.
 - Repository, transport, Server outbox root and KB root are fixed and cannot be redirected by a ticket.
+- Each control file must declare the exact request ID represented by its queue path, even if all three files would otherwise form a consistent approval bundle.
 - The runtime rebuilds the admission ticket from the Factory result and GPT review; a manually altered ticket is rejected.
 - The exact temporary checkout HEAD must equal the approved Catalog commit and must be clean.
 - The generated delivery manifest SHA-256 must equal the approved manifest before the revision directory is sealed.

@@ -56,3 +56,16 @@ test('fetchAdmissionBundle rejects unsafe request identifiers before network acc
   );
   assert.equal(called, false);
 });
+
+test('URL request identity must match every fetched control record', async () => {
+  const id = 'req-expected-0001';
+  const other = 'req-other-000002';
+  for (const wrong of ['admission-queue', 'reviews', 'results', 'all']) {
+    const fetchImpl = async (url) => {
+      const key = ['admission-queue', 'reviews', 'results'].find((name) => url.includes(`.gace-control/${name}/`));
+      return responseJson(content({ request_id: wrong === key || wrong === 'all' ? other : id }));
+    };
+    await assert.rejects(() => fetchAdmissionBundle(id, fetchImpl),
+      (error) => error?.code === 'RUNTIME_ADMISSION_QUEUE_IDENTITY_MISMATCH');
+  }
+});

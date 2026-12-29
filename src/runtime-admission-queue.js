@@ -93,6 +93,13 @@ export async function fetchAdmissionBundle(requestId, fetchImpl = globalThis.fet
     fetchControlJson(`.gace-control/reviews/${id}.json`, fetchImpl),
     fetchControlJson(`.gace-control/results/${id}.json`, fetchImpl)
   ]);
+  // Bind approval evidence to the actual queue path, not only to each
+  // other. A fully consistent bundle from another request is still invalid.
+  for (const [kind, record] of Object.entries({ ticket, review, result })) {
+    if (record?.request_id !== id) {
+      fail('Admission control record does not match the queue request.', 'RUNTIME_ADMISSION_QUEUE_IDENTITY_MISMATCH', { kind, request_id: id });
+    }
+  }
   return Object.freeze({ ticket, review, result });
 }
 
