@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createManifest } from '../src/catalog.js';
+import { buildIndex, createManifest, searchCatalog, validateMeta } from '../src/catalog.js';
 import { exportReusableAssets } from '../src/reusable-asset-export.js';
 
 const projectRoot = process.cwd();
@@ -54,6 +54,8 @@ test('reusable export accepts the registered Asset contract without an optional 
       languages: ['JavaScript'],
       runtimes: ['Node.js 22'],
       tags: ['fixture'],
+      domains: ['web-api-qualification-domain'],
+      capabilities: ['deterministic-retry-verification'],
       dependencies: [],
       constraints: ['no direct mutation authority'],
       source: { repository: 'example/minimal', commit: 'a'.repeat(40) },
@@ -72,6 +74,10 @@ test('reusable export accepts the registered Asset contract without an optional 
     const manifest = await createManifest(assetDir);
     await write(path.join(assetDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
 
+    const index = await buildIndex(catalog);
+    assert.deepEqual(index.entries[0].domains, ['web-api-qualification-domain']);
+    assert.deepEqual(index.entries[0].capabilities, ['deterministic-retry-verification']);
+    assert.equal((await searchCatalog(catalog, { query: 'web-api-qualification-domain' }))[0].id, 'minimal-no-readme');
     const catalogCommit = initializeGit(catalog, 'minimal catalog fixture');
     const result = await exportReusableAssets(catalog, output, { assetId: 'minimal-no-readme', catalogCommit });
     assert.equal(result.assetCount, 1);
@@ -81,6 +87,12 @@ test('reusable export accepts the registered Asset contract without an optional 
     const units = (await fs.readFile(path.join(output, 'assets', 'minimal-no-readme', 'knowledge-units.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(units.some((unit) => unit.knowledge_id.endsWith('::readme')), false);
     assert.equal(asset.derivation.canonical_sources.includes('README.md'), false);
+    assert.deepEqual(asset.classification.domains, ['web-api-qualification-domain']);
+    assert.deepEqual(asset.discovery.capabilities, ['deterministic-retry-verification']);
+    assert.ok(asset.discovery.keywords.includes('web-api-qualification-domain'));
+    assert.ok(asset.discovery.keywords.includes('deterministic-retry-verification'));
+    assert.ok(asset.derivation.derived_fields.some(f => f.field === 'classification.domains' && f.type === 'canonical' && f.source === 'meta.domains'));
+    assert.ok(asset.derivation.derived_fields.some(f => f.field === 'discovery.capabilities' && f.type === 'canonical' && f.source === 'meta.capabilities'));
     assert.equal(asset.discovery.keywords.includes('quasar-design-marker'), true);
     assert.equal(asset.discovery.keywords.includes('nebula-logic-marker'), true);
     assert.equal(asset.discovery.keywords.includes('pulsar-architecture-marker'), true);
@@ -143,6 +155,8 @@ test('pure design export omits unrecorded logic architecture and code instead of
     const kinds = units.map((unit) => unit.knowledge_kind).sort();
     assert.deepEqual(kinds, ['design', 'discovery', 'evidence', 'test_case', 'test_case']);
     assert.deepEqual(asset.reusability.asset_types, ['design']);
+    assert.deepEqual(asset.classification.domains, []);
+    assert.deepEqual(asset.discovery.capabilities, []);
     assert.equal(asset.reusability.five_v.status, 'not_applicable');
     assert.deepEqual(asset.implementation.source_files, []);
     assert.equal(asset.derivation.canonical_sources.includes('design.md'), true);
@@ -156,5 +170,15 @@ test('pure design export omits unrecorded logic architecture and code instead of
   } finally {
     await fs.rm(catalog, { recursive: true, force: true });
     await fs.rm(outputRoot, { recursive: true, force: true });
+  }
+});
+
+test('explicit domain and capability metadata rejects malformed values without inventing absent labels', async () => {
+  const original = JSON.parse(await fs.readFile(path.join(projectRoot, 'assets', 'approval-route-resolver', 'meta.json'), 'utf8'));
+  assert.doesNotThrow(() => validateMeta(original));
+  for (const key of ['domains','capabilities']) {
+    for (const value of [null, 'text', [], [''], ['  '], [42]]) {
+      assert.throws(() => validateMeta({...original, [key]:value}), e => e?.code === 'INVALID_META');
+    }
   }
 });

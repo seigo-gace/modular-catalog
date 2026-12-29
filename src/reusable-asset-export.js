@@ -76,6 +76,8 @@ function makeOverview(meta) {
     'Languages: ' + meta.languages.join(', '),
     'Runtimes: ' + meta.runtimes.join(', '),
     'Tags: ' + meta.tags.join(', '),
+    ...(meta.domains ? ['Domains: ' + meta.domains.join(', ')] : []),
+    ...(meta.capabilities ? ['Capabilities: ' + meta.capabilities.join(', ')] : []),
     'Dependencies: ' + (meta.dependencies.length ? meta.dependencies.join(', ') : 'NOT_RECORDED'),
     'Constraints: ' + (meta.constraints.length ? meta.constraints.join('; ') : 'NOT_RECORDED')
   ].join('\n');
@@ -208,6 +210,7 @@ async function buildReusableAsset(rootDir, assetId, catalogCommit, allAssetIds) 
   const keywords = tokenize([
     meta.id, meta.name, meta.summary, meta.purpose, meta.responsibility,
     ...meta.layers, ...meta.languages, ...meta.runtimes, ...meta.tags, ...meta.dependencies, ...meta.constraints,
+    ...(meta.domains ?? []), ...(meta.capabilities ?? []),
     ...reusability.value.asset_types,
     reusability.value.five_v.level,
     sections['design.md'], sections['logic.md'], sections['architecture.md']
@@ -259,6 +262,8 @@ async function buildReusableAsset(rootDir, assetId, catalogCommit, allAssetIds) 
     { field: 'contract.mutation_authority', type: 'deterministic-derived', source: 'meta.constraints', verified: false },
     ...reuseFacts.derived_fields
   ];
+  if (meta.domains) derivedFields.push({ field: 'classification.domains', type: 'canonical', source: 'meta.domains', verified: true });
+  if (meta.capabilities) derivedFields.push({ field: 'discovery.capabilities', type: 'canonical', source: 'meta.capabilities', verified: true });
   if (structure.primarySymbol) derivedFields.push({ field: 'identity.symbol', type: 'deterministic-derived', source: 'ast-grep exact export set from registered source/code files', verified: false });
   if (structure.semanticTerms.length) derivedFields.push({ field: 'discovery.semantic_terms', type: 'deterministic-derived', source: 'ast-grep exported symbols + function parameters + imports/requires', verified: false });
   if (structure.contractInputs.length) derivedFields.push({ field: 'contract.inputs', type: 'deterministic-derived', source: 'ast-grep exported function signatures', verified: false });
@@ -276,9 +281,9 @@ async function buildReusableAsset(rootDir, assetId, catalogCommit, allAssetIds) 
   const asset = {
     schema_version: 1,
     identity: { asset_id: meta.id, name: meta.name, version: meta.version, asset_kind: classification.value, symbol: structure.primarySymbol },
-    classification: { domains: [], layers: meta.layers, languages: meta.languages, runtimes: meta.runtimes, tags: meta.tags },
+    classification: { domains: meta.domains ?? [], layers: meta.layers, languages: meta.languages, runtimes: meta.runtimes, tags: meta.tags },
     reusability: reusability.value,
-    discovery: { summary: meta.summary, purpose: meta.purpose, responsibility: meta.responsibility, capabilities: [], keywords, semantic_terms: structure.semanticTerms },
+    discovery: { summary: meta.summary, purpose: meta.purpose, responsibility: meta.responsibility, capabilities: meta.capabilities ?? [], keywords, semantic_terms: structure.semanticTerms },
     applicability: reuseFacts.applicability,
     contract: { status: reuseFacts.contract.status, inputs: structure.contractInputs, outputs: structure.contractOutputs, required_fields: [], optional_fields: [], error_behavior: reuseFacts.contract.error_behavior, side_effects: reuseFacts.contract.side_effects, mutation_authority: mutationAuthority(meta) },
     composition: { depends_on: meta.dependencies, requires: structure.requires, recommended_before: [], recommended_after: [], complements: [], alternative_to: [], conflicts_with: [], supersedes: [] },

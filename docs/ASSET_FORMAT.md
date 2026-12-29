@@ -57,6 +57,7 @@ ModuleCatalogは既存の登録済みAsset Contractを維持しながら、Code�
 - `id`: 小文字英数字と`-`、3〜80文字
 - `name`, `version`, `summary`, `purpose`, `responsibility`
 - `tags`, `dependencies`, `constraints`
+- `domains`, `capabilities` は任意のCanonicalな非空文字列配列。用途・対象分野・検証範囲を既存Design/Evidenceの根拠付きで明示し、未記録時は推測せず空のexport配列を保持する。検索キーワード、既存Overview、v1 classification/discoveryへ正本値を投影する。検索ラベル自体は実行権限・新規検証結果・独立実用化を付与しない。既存Assetに自動追記しない。
 - `source.repository`, `source.commit`
 - `verifiedAt`: ISO 8601
 - Universal Assetでは`reusableAssetTypes`を明示できる。

@@ -131,6 +131,9 @@ export function validateMeta(meta) {
   assertStringArray(meta, 'languages', nonCode);
   assertStringArray(meta, 'runtimes', nonCode);
   assertStringArray(meta, 'tags');
+  for (const field of ['domains', 'capabilities']) {
+    if (Object.hasOwn(meta, field)) assertStringArray(meta, field);
+  }
   for (const field of ['dependencies', 'constraints']) assertStringArray(meta, field, true);
   if (meta.assetKind != null && (typeof meta.assetKind !== 'string' || !meta.assetKind.trim())) throw new CatalogError('meta.assetKind must be a non-empty string when provided.', 'INVALID_META');
   if (meta.layers.some((layer) => !LAYERS.has(layer))) throw new CatalogError('meta.layers contains an invalid five-layer value.', 'INVALID_META');
@@ -242,6 +245,7 @@ function compactEntry(meta, manifest, documents = {}) {
     meta.id, meta.name, meta.summary, meta.purpose, meta.responsibility,
     ...meta.layers, ...meta.languages, ...meta.runtimes, ...meta.tags,
     ...meta.dependencies, ...meta.constraints,
+    ...(meta.domains ?? []), ...(meta.capabilities ?? []),
     ...Object.values(documents)
   ].join(' ');
   return {
@@ -254,6 +258,8 @@ function compactEntry(meta, manifest, documents = {}) {
     languages: meta.languages,
     runtimes: meta.runtimes,
     tags: meta.tags,
+    ...(Object.hasOwn(meta, 'domains') ? { domains: meta.domains } : {}),
+    ...(Object.hasOwn(meta, 'capabilities') ? { capabilities: meta.capabilities } : {}),
     dependencies: meta.dependencies,
     constraints: meta.constraints,
     source: meta.source,
