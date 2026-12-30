@@ -106,7 +106,7 @@ export function requiredDocsForMeta(meta) {
   return docs;
 }
 
-function isExplicitNonCodeAsset(meta) {
+export function isExplicitNonCodeAsset(meta) {
   const types = explicitReusableAssetTypes(meta);
   return Array.isArray(types) && !types.includes('code');
 }

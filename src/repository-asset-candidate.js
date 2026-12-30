@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CatalogError, requiredDocsForMeta, validateAssetDirectory, validateMeta } from './catalog.js';
+import { CatalogError, isExplicitNonCodeAsset, requiredDocsForMeta, validateAssetDirectory, validateMeta } from './catalog.js';
 import { inspectRepositoryChanges } from './repository-intake.js';
 
 const SPEC_SCHEMA = 'modulecatalog.repository-asset-candidate-spec.v1';
@@ -56,8 +56,7 @@ function validateSpec(spec, revision) {
   if (!files || typeof files !== 'object' || Array.isArray(files)) {
     throw new CatalogError('Candidate spec files object is required.', 'ASSET_CANDIDATE_SPEC_INVALID');
   }
-  const explicitTypes = Array.isArray(declaration.reusableAssetTypes) ? declaration.reusableAssetTypes : null;
-  const explicitNonCode = explicitTypes != null && !explicitTypes.includes('code');
+  const explicitNonCode = isExplicitNonCodeAsset(declaration);
   // Explicit non-code assets use the same required-document contract that
   // governs registration. A legacy/code candidate retains its strict map.
   // Any optional document explicitly supplied is still validated and read

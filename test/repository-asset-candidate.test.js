@@ -353,3 +353,24 @@ test('noncode candidate may not manufacture PASS evidence before admission', asy
     await fs.rm(outputRoot, { recursive: true, force: true });
   }
 });
+
+test('normalized code and mixed code types retain the full strict candidate map', async () => {
+  const fixture = await makeRepository();
+  try {
+    const assess = spec => assessRepositoryAssetCandidate({ repoPath: fixture.repo, revision: fixture.revision, assetRoot: 'module', spec });
+    for (const types of [[' code '], ['design', ' code '], ['code', ' design ']]) {
+      const complete = specFor(fixture.revision, { declaration: { reusableAssetTypes: types } });
+      assert.equal((await assess(complete)).status, 'READY_TO_MATERIALIZE');
+      for (const required of ['design', 'logic', 'architecture', 'source']) {
+        const incomplete = specFor(fixture.revision, { declaration: { reusableAssetTypes: types } });
+        delete incomplete.files[required];
+        await assert.rejects(() => assess(incomplete), { code: 'ASSET_CANDIDATE_SPEC_INVALID' });
+      }
+    }
+    const pure = explicitNoncodeSpec(fixture.revision, 'design');
+    pure.declaration.reusableAssetTypes = [' design '];
+    assert.deepEqual((await assess(pure)).mappings.map(file => file.role), ['design', 'evidence', 'normal_test', 'user_test']);
+  } finally {
+    await fs.rm(fixture.repo, { recursive: true, force: true });
+  }
+});
