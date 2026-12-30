@@ -245,3 +245,111 @@ test('refuses to materialize generated candidates inside the ModuleCatalog worki
     await fs.rm(path.join(catalogRoot, '.candidate-should-not-exist'), { recursive: true, force: true });
   }
 });
+
+function explicitNoncodeSpec(revision, kind, files = {}) {
+  const spec = specFor(revision, {
+    declaration: {
+      layers: [], languages: [], runtimes: [],
+      reusableAssetTypes: [kind], assetKind: kind,
+      fiveV: { applicable: false, verificationBasis: [kind + '.md', 'tests/normal/checks/normal.test.cjs', 'tests/user/checks/user.test.cjs'] }
+    }
+  });
+  spec.files = {
+    [kind]: spec.files[kind],
+    evidence: spec.files.evidence, normal_tests: spec.files.normal_tests, user_tests: spec.files.user_tests,
+    ...files
+  };
+  return spec;
+}
+
+test('exact pure design candidate materializes without unrelated logic, architecture or source', async () => {
+  const fixture = await makeRepository();
+  const outputRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'modulecatalog-pure-design-'));
+  try {
+    const spec = explicitNoncodeSpec(fixture.revision, 'design');
+    const output = path.join(outputRoot, 'candidate');
+    const assessment = await assessRepositoryAssetCandidate({ repoPath: fixture.repo, revision: fixture.revision, assetRoot: 'module', spec });
+    assert.equal(assessment.status, 'READY_TO_MATERIALIZE');
+    assert.deepEqual(assessment.mappings.map(f => f.role), ['design', 'evidence', 'normal_test', 'user_test']);
+    const result = await materializeRepositoryAssetCandidate(catalogRoot, { repoPath: fixture.repo, revision: fixture.revision, assetRoot: 'module', spec }, output);
+    assert.equal(result.status, 'READY_FOR_ADMISSION');
+    assert.equal(result.admission.catalog_registered, false);
+    assert.equal((await validateAssetDirectory(output)).meta.assetKind, 'design');
+    assert.equal(await fs.readFile(path.join(output, 'design.md'), 'utf8'), '# Design\nExact design from repository.\n');
+    for (const absent of ['logic.md', 'architecture.md', 'source', 'README.md', 'manifest.json']) await assert.rejects(fs.stat(path.join(output, absent)));
+  } finally {
+    await fs.rm(fixture.repo, { recursive: true, force: true });
+    await fs.rm(outputRoot, { recursive: true, force: true });
+  }
+});
+
+test('exact pure logic candidate preserves optional README from committed blob only', async () => {
+  const fixture = await makeRepository();
+  const outputRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'modulecatalog-pure-logic-'));
+  try {
+    const readme = path.join(fixture.repo, 'module', 'docs', 'guide.md');
+    await write(readme, '# Guide\nExact versioned source reference.\n');
+    git(fixture.repo, ['add', '-A']);
+    git(fixture.repo, ['commit', '-m', 'reference guide']);
+    const revision = git(fixture.repo, ['rev-parse', 'HEAD']);
+    const spec = explicitNoncodeSpec(revision, 'logic', { readme: 'docs/guide.md' });
+    await write(readme, '# Uncommitted different guide\n');
+    const output = path.join(outputRoot, 'candidate');
+    const result = await materializeRepositoryAssetCandidate(catalogRoot, { repoPath: fixture.repo, revision, assetRoot: 'module', spec }, output);
+    assert.equal(result.status, 'READY_FOR_ADMISSION');
+    assert.equal((await validateAssetDirectory(output)).meta.assetKind, 'logic');
+    assert.equal(await fs.readFile(path.join(output, 'README.md'), 'utf8'), '# Guide\nExact versioned source reference.\n');
+    assert.equal(await fs.readFile(path.join(output, 'logic.md'), 'utf8'), '# Logic\nExact logic from repository.\n');
+    for (const absent of ['design.md', 'architecture.md', 'source', 'manifest.json']) await assert.rejects(fs.stat(path.join(output, absent)));
+  } finally {
+    await fs.rm(fixture.repo, { recursive: true, force: true });
+    await fs.rm(outputRoot, { recursive: true, force: true });
+  }
+});
+
+test('noncode candidate still fails closed for missing declared docs, evidence and invalid optional mappings', async () => {
+  const fixture = await makeRepository();
+  try {
+    const assess = spec => assessRepositoryAssetCandidate({ repoPath: fixture.repo, revision: fixture.revision, assetRoot: 'module', spec });
+    const missingMapping = explicitNoncodeSpec(fixture.revision, 'design');
+    delete missingMapping.files.design;
+    await assert.rejects(() => assess(missingMapping), { code: 'ASSET_CANDIDATE_SPEC_INVALID' });
+    const missingEvidence = explicitNoncodeSpec(fixture.revision, 'design', { evidence: 'verification/missing.json' });
+    const me = await assess(missingEvidence);
+    assert.equal(me.status, 'INCOMPLETE');
+    assert.equal(me.missing_requirements[0].role, 'evidence');
+    const missingDoc = await assess(explicitNoncodeSpec(fixture.revision, 'logic', { logic: 'docs/missing.md' }));
+    assert.equal(missingDoc.status, 'INCOMPLETE');
+    assert.equal(missingDoc.missing_requirements[0].role, 'logic');
+    const missingReadme = await assess(explicitNoncodeSpec(fixture.revision, 'logic', { readme: 'docs/missing.md' }));
+    assert.equal(missingReadme.status, 'INCOMPLETE');
+    assert.equal(missingReadme.missing_requirements[0].role, 'readme');
+    await assert.rejects(() => assess(explicitNoncodeSpec(fixture.revision, 'logic', { readme: '../../outside.md' })), { code: 'ASSET_CANDIDATE_PATH_INVALID' });
+    await assert.rejects(() => assess(explicitNoncodeSpec(fixture.revision, 'logic', { readme: 'docs/logic-note.md' })), { code: 'ASSET_CANDIDATE_SPEC_INVALID' });
+    const legacyMissing = specFor(fixture.revision);
+    delete legacyMissing.files.architecture;
+    await assert.rejects(() => assess(legacyMissing), { code: 'ASSET_CANDIDATE_SPEC_INVALID' });
+  } finally {
+    await fs.rm(fixture.repo, { recursive: true, force: true });
+  }
+});
+
+test('noncode candidate may not manufacture PASS evidence before admission', async () => {
+  const fixture = await makeRepository();
+  const outputRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'modulecatalog-noncode-bad-evidence-'));
+  try {
+    const evidence = path.join(fixture.repo, 'module', 'verification', 'evidence.json');
+    await write(evidence, JSON.stringify({ normal: { passed: true, commands: ['normal-review'], expectedResults: ['PASS'] }, user: { passed: false, commands: ['user-review'], expectedResults: ['FAIL'] } }));
+    git(fixture.repo, ['add', '-A']);
+    git(fixture.repo, ['commit', '-m', 'failed review evidence']);
+    const revision = git(fixture.repo, ['rev-parse', 'HEAD']);
+    await assert.rejects(
+      () => materializeRepositoryAssetCandidate(catalogRoot, { repoPath: fixture.repo, revision, assetRoot: 'module', spec: explicitNoncodeSpec(revision, 'design') }, path.join(outputRoot, 'candidate')),
+      { code: 'UNVERIFIED_ASSET' }
+    );
+    await assert.rejects(fs.stat(path.join(outputRoot, 'candidate')));
+  } finally {
+    await fs.rm(fixture.repo, { recursive: true, force: true });
+    await fs.rm(outputRoot, { recursive: true, force: true });
+  }
+});
