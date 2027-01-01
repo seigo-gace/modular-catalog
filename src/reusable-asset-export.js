@@ -154,6 +154,24 @@ function structuralProjection(analyses) {
     for (const expression of Array.isArray(fn.returns) ? fn.returns : []) contractOutputs.push(`${name} -> ${expression}`);
   }
 
+  // Failure status facts must belong to the exact same source file and
+  // unique locally declared exported function, never a same-name sibling.
+  const failureStatusOutputs = [];
+  const failureStatusSourceRefs = [];
+  for (const exported of facts.filter((fact) => fact.kind === 'export' && fact.name && fact.failure_binding_proven === true)) {
+    if (facts.filter((fact) => fact.kind === 'export' && fact.name === exported.name && fact.source_path === exported.source_path).length !== 1) continue;
+    const matches = functionFacts.filter((fn) => fn.name === exported.name && fn.source_path === exported.source_path);
+    if (matches.length !== 1) continue;
+    const fn = matches[0];
+    for (const row of Array.isArray(fn.failure_status_returns) ? fn.failure_status_returns : []) {
+      if (!row || typeof row.expression !== 'string' || !row.expression
+          || !Array.isArray(row.statuses) || !row.statuses.length
+          || !Number.isInteger(row.start_line) || !Number.isInteger(row.end_line)) continue;
+      failureStatusOutputs.push(`${fn.name} -> ${row.expression}`);
+      failureStatusSourceRefs.push(`${fn.source_path}#L${row.start_line}-L${row.end_line}`);
+    }
+  }
+
   const requires = uniqueSorted(facts.filter((fact) => fact.kind === 'import' || fact.kind === 'require').map((fact) => fact.source));
   const semanticTerms = uniqueSorted(tokenize([
     ...exportedNames,
@@ -167,6 +185,8 @@ function structuralProjection(analyses) {
     semanticTerms,
     contractInputs: uniqueSorted(contractInputs),
     contractOutputs: uniqueSorted(contractOutputs),
+    failureStatusOutputs: uniqueSorted(failureStatusOutputs),
+    failureStatusSourceRefs: uniqueSorted(failureStatusSourceRefs),
     requires,
     knownUnverified: uniqueSorted(knownUnverified),
     analyzedSourcePaths: analyses.filter((item) => item.status === 'ANALYZED').map((item) => item.source_path).sort()

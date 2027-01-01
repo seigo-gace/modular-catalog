@@ -20,6 +20,8 @@ function project(overrides = {}) {
     structure: {
       contractInputs: ['run({input}={})'],
       contractOutputs: ['run -> {status:"PASS"}', 'run -> {status:"BLOCKED",reason:"INVALID_INPUT"}'],
+      failureStatusOutputs: ['run -> {status:"BLOCKED",reason:"INVALID_INPUT"}'],
+      failureStatusSourceRefs: ['source/index.js#L1-L1'],
       ...overrides.structure
     },
     evidence: {
@@ -70,4 +72,18 @@ test('generic purpose remains unprojected when no complete interface is observed
 test('does not synthesize negative applicability without explicit do-not-use wording', () => {
   const result = project({ sections: { 'design.md': '# Design\nDo not replace Business Authority.\n' } });
   assert.deepEqual(result.applicability.do_not_use_when, []);
+});
+
+test('failure projection consumes only source-bound status evidence, not arbitrary return text', () => {
+  const expression = "run -> {status: hits.length ? 'REJECT' : 'PASS'}";
+  const result = project({ structure: {
+    contractOutputs: [expression, "run -> {status:'PASS', note:'REJECTED'}"],
+    failureStatusOutputs: [expression, expression],
+    failureStatusSourceRefs: ['source/index.js#L2-L2']
+  } });
+  assert.equal(result.applicability.failure_conditions.filter((value) => value === expression).length, 1);
+  assert.equal(result.applicability.failure_conditions.some((value) => value.includes("note:")), false);
+  assert.equal(result.derived_fields.find((entry) => entry.field === 'applicability.failure_conditions').source.includes('source/index.js#L2-L2'), true);
+  const unproved = project({ structure: { contractOutputs: [expression], failureStatusOutputs: [], failureStatusSourceRefs: [] } });
+  assert.equal(unproved.applicability.failure_conditions.includes(expression), false);
 });
