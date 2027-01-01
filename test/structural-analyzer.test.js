@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { analyzeSourceFile, analyzeSourceFiles, supportedStructuralLanguage } from '../src/structural-analyzer.js';
 
 test('ast-grep analyzer deterministically extracts JS/TS structural facts without mutation', async () => {
@@ -69,4 +70,68 @@ test('multi-file structural analysis is path-stable', async () => {
   ]);
   assert.deepEqual(results.map((item) => item.source_path), ['src/a.ts', 'src/z.js']);
   assert.equal(results.every((item) => item.status === 'ANALYZED'), true);
+});
+
+test('exact current Catalog REJECT status returns are retained with source ranges', async () => {
+  for (const id of ['secret-protected-resource-guard', 'snapshot-rollback']) {
+    const assetPath = `../assets/${id}/source/index.js`;
+    const content = await readFile(new URL(assetPath, import.meta.url), 'utf8');
+    const result = await analyzeSourceFile({ sourcePath: 'source/index.js', content });
+    assert.equal(result.status, 'ANALYZED');
+    const fn = result.facts.find((fact) => fact.kind === 'function' && fact.name === 'run');
+    const rejection = fn.failure_status_returns.find((fact) => fact.statuses.includes('REJECT'));
+    assert.ok(rejection, id);
+    assert.ok(content.includes(rejection.expression));
+    assert.ok(rejection.start_line > 0 && rejection.end_line >= rejection.start_line);
+  }
+});
+
+test('status evidence excludes quoted unrelated values, comments and nested returns', async () => {
+  const source = `function run(input) {
+    function nested() { return {status:'REJECT'}; }
+    if (input.first) return {status:'PASS', note:'REJECT'};
+    if (input.second) return {status:'PASS' /* status:'ERROR' */};
+    if (input.third) return {status:'REJECTED', status:'PASS'};
+    if (input.fourth) return {status:'REJECT', ...input};
+    if (input.fifth) return {[input.key]:'REJECT'};
+    if (input.sixth) return {status:input.value};
+    if (input.seventh) return {status:'REJECTED', 'sta\\u0074us':'PASS'};
+    return {status: input.failure ? 'REJECTED' : 'PASS'};
+  }
+  module.exports={run};`;
+  const result = await analyzeSourceFile({ sourcePath: 'source/index.js', content: source });
+  const fn = result.facts.find((fact) => fact.kind === 'function' && fact.name === 'run');
+  assert.deepEqual(fn.failure_status_returns.map((fact) => fact.statuses), [['REJECTED']]);
+  assert.equal(fn.failure_status_returns[0].expression, "{status: input.failure ? 'REJECTED' : 'PASS'}");
+});
+
+test('failure evidence binds only the actual unique exported local function', async () => {
+  const local = "function run(){return {status:'REJECT'}};function other(){return {status:'PASS'}};";
+  const examples = [
+    ['shorthand',local+'module.exports={run};',true],
+    ['same local pair',local+'module.exports={run:run};',true],
+    ['same local direct',local+'module.exports=run;',true],
+    ['same local member',local+'exports.run=run;',true],
+    ['same local module member',local+'module.exports.run=run;',true],
+    ['different pair RHS',local+'module.exports={run:other};',false],
+    ['different member RHS',local+'exports.run=other;',false],
+    ['different module member RHS',local+'module.exports.run=other;',false],
+    ['reassigned local',local+'run=other;module.exports={run};',false],
+    ['overwritten export',local+'module.exports={run};module.exports={run:other};',false],
+    ['captured export alias',local+'const alias=exports;module.exports={run};',false],
+    ['duplicate key',local+'module.exports={run,run:other};',false],
+    ['spread',local+'module.exports={run,...extra};',false],
+    ['nested assignment',local+'if(ok)module.exports={run};',false],
+    ['updated local',local+'run++;module.exports={run};',false],
+    ['dynamic eval',local+"eval('run=other');module.exports={run};",false],
+    ['ESM direct',"export function run(){return {status:'REJECT'}}",true],
+    ['ESM default',"export default function run(){return {status:'REJECT'}}",false],
+    ['ESM alias',local+'export {other as run};',false],
+    ['ESM reassignment',"export function run(){return {status:'REJECT'}};function other(){return {status:'PASS'}};run=other;",false]
+  ];
+  for (const [label, content, expected] of examples) {
+    const result = await analyzeSourceFile({sourcePath:'source/index.js',content});
+    assert.equal(result.status,'ANALYZED',label);
+    assert.equal(result.facts.some((fact)=>fact.kind==='export' && fact.name==='run' && fact.failure_binding_proven===true),expected,label);
+  }
 });
